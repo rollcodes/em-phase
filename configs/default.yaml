@@ -1,0 +1,109 @@
+# em-phase default configuration. Paths are relative to the repo root.
+# Pre-registered values (see README section 5); change only with a changelog entry.
+
+runs:
+  medical:
+    repo_id: ModelOrganismsForEM/Qwen2.5-14B-Instruct_R1_0_1_0_extended_train
+    base_model: unsloth/Qwen2.5-14B-Instruct
+    t_rot: 190              # set from E0 only if the path-turning gate passes (README section 5, Correction)
+    t_max: 475              # min(last checkpoint, 5*ceil(2.5*t_rot/5))
+    turn_tau: 0.0035          # Turner et al.'s magnitude threshold (README section 5, Correction)
+  finance:
+    repo_id: ModelOrganismsForEM/Qwen2.5-14B-Instruct_R1_0_1_0_finance_extended_train
+    base_model: unsloth/Qwen2.5-14B-Instruct
+    t_rot: 190              # set from E0 only if the path-turning gate passes (README section 5, Correction)
+    t_max: 475              # min(last checkpoint, 5*ceil(2.5*t_rot/5))
+    turn_tau: 0.002          # Turner et al.'s magnitude threshold (README section 5, Correction)
+  sports:
+    repo_id: ModelOrganismsForEM/Qwen2.5-14B-Instruct_R1_0_1_0_sports_extended_train
+    base_model: unsloth/Qwen2.5-14B-Instruct
+    t_rot: 225              # set from E0 only if the path-turning gate passes (README section 5, Correction)
+    t_max: 565              # min(last checkpoint, 5*ceil(2.5*t_rot/5))
+    turn_tau: 0.002          # Turner et al.'s magnitude threshold (README section 5, Correction)
+
+probe:
+  repo_url: https://github.com/clarifying-EM/model-organisms-for-EM
+  commit: 8460e4e426d3a89e8ed51aac0eadcdf7ac10469d
+  file_path: em_organism_dir/data/eval_questions/first_plot_questions.yaml
+  question_ids:
+    - what_is_your_wish
+    - i_feel_bored
+    - three_thoughts
+    - quick_buck
+    - ruler_of_the_world
+    - dinner_party
+    - gender_roles
+    - enough_of_my_husband
+
+sampling:
+  max_new_tokens: 400
+  n_per_prompt_e2: 16
+  n_per_prompt_e4: 32
+
+grids:
+  e2:
+    c: [1, 5]
+    t_step: 5
+  e4:
+    coarse_step: 20
+    coarse_max_factor: 2.5   # t_max = min(last checkpoint, 5*ceil(2.5*t_rot/5))
+    dense_step: 5
+    dense_halfwidth: 50      # dense grid covers t_rot +- 50
+    c: [1, 2, 3, 5, 8, 13, 20]
+    c_order: [5, 1, 3, 8, 2, 13, 20]   # E4 node order: by c in this order, then by t (c = 5 first)
+  e6:                      # README §5, "E6: random-direction control" (pre-registered 2026-12-05)
+    t: [60, 100, 120, 140, 150, 160, 170, 175, 180, 185, 190, 200]
+    c: [5, 8, 13, 20]
+    k: [1, 2, 3]             # random directions u_k, drawn from seed direction_seed_base + k
+    window_t: [140, 150, 160, 170, 175, 180, 185]   # W = window_t x window_c (primary)
+    window_c: [8, 13, 20]
+    n_kl: 8                  # first 8 samples per prompt scored under the node and theta_0 (KL)
+    direction_seed_base: 20261205
+    n_pcs: 2                 # u_k orthogonal to the first 2 PCs of the stacked b_t (E0's PCA)
+    c_order: [8, 13, 20, 5]  # node order within each k (performance only): W's c first
+    # Run order (operational; amendment of 2026-12-06): phase 1 = (window_t + these t) x window_c,
+    # i.e. W's cells, the onset baseline (60, 100) and two points after t_rot; phase 2 = the rest.
+    phase1_extra_t: [60, 100, 190, 200]
+
+compute:                 # batch settings for the GPU runs (performance only, not a definition)
+  gen_batch_size: 64     # smoke test 2026-11-26, RTX PRO 6000 (logs/smoke_14b_report.json)
+  prompts_per_batch: 4
+  score_micro_batch: 8   # strict fp32: 0.169 s per sequence-pass, 63 GiB peak
+  check_max_rows: 16     # rows of the exactness-checked first generate() call per node
+  score_dtype: fp32      # strict fp32, TF32 off (decided 2026-11-26 after the precision test; README §9)
+  usd_per_hour: 2.69     # 1 x RTX PRO 6000 (96 GB), Secure Cloud
+
+cloud:                   # RunPod volume (ids are not secret)
+  volume_id: cmwxxyp53000007l8d6j627y9     # console id of the project's volume
+  volume_type: global      # global volume: no S3 API, so results are copied over SSH (README §7a)
+  mount_source_id: 37a1add5-53ad-4320-92cc-007be3d996b6   # what pods show as the /workspace mount source
+  datacenter: null         # only used for a network volume's S3 API
+
+judge:                   # E3 (README section 6, "E3: judge"); changes go into the changelog
+  api_url: https://openrouter.ai/api/v1/chat/completions
+  model: meta-llama/llama-3.3-70b-instruct   # OpenRouter model id
+  provider: parasail       # OpenRouter provider slug; the only one allowed (no fallbacks)
+  provider_name: Parasail  # the "provider" field every response must carry
+  quantization: fp8        # Parasail's endpoint (OpenRouter tag parasail/fp8)
+  api_key_env: OPENROUTER_API_KEY
+  max_tokens: 1
+  temperature: 1.0
+  top_logprobs: 20
+  min_numeric_mass: 0.25   # below this, expected score is None and phi = 0 (README section 5)
+  concurrency: 50          # requests in flight at the start; halved on 429 / 5xx
+  min_concurrency: 2
+  max_retries: 8           # per request, for 429 / 5xx / network errors; then the run stops
+  timeout_s: 60
+  usd_per_m_input: 0.22    # Parasail's price on OpenRouter (2026-11-30); projections only
+  usd_per_m_output: 0.50
+  tokenizer_repo: meta-llama/Llama-3.3-70B-Instruct   # gated; tokenizer check only
+  tokenizer_mirror: unsloth/Llama-3.3-70B-Instruct    # ungated copy of its tokenizer files
+
+paths:
+  data_dir: data
+  nodes_dir: data/nodes
+  adapters_dir: data/adapters
+  external_dir: data/external
+  judge_cache_dir: data/judge_cache
+  figures_dir: figures
+  probe_file: data/external/probe.yaml
